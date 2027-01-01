@@ -19,7 +19,7 @@ using Color = System.Windows.Media.Color;
 
 [assembly: AssemblyTitle("Dual Speakers")]
 [assembly: AssemblyProduct("Dual Speakers")]
-[assembly: AssemblyVersion("3.3.0.0")]
+[assembly: AssemblyVersion("3.4.0.0")]
 [assembly: AssemblyCopyright("Copyright 2027 superthunder-afk. Personal use only. Sales require written permission.")]
 class PanelApp
 {
@@ -345,6 +345,27 @@ class PanelApp
         Update();
     }
 
+    static string switchedMain;
+    static void BeginCalibration()
+    {
+        switchedMain = null;
+        var current = speakers.FirstOrDefault(s => s.Id == sourceId);
+        var best = speakers.Where(s => s.Pick).OrderByDescending(s => s.Period).FirstOrDefault();
+        if (current != null && best != null && best.Period > current.Period)
+        {
+            if (Busy) Stop();
+            if (Busy) return;
+            switchedMain = best.Label;
+            Speaker.Preferred = best.Id;
+            BuildSources();
+            BuildTiming();
+        }
+        pendingTest = true;
+        Warn("");
+        if (!Busy) Start();
+        Update();
+    }
+
     static void TestProgress()
     {
         if (pendingTest && routed)
@@ -363,7 +384,7 @@ class PanelApp
         calibration = null;
         if (finished.Improved) Save();
         BuildTiming();
-        result = finished.Status;
+        result = (switchedMain == null ? "" : "Main output changed to " + switchedMain + ". ") + finished.Status;
         Update();
     }
 
@@ -399,7 +420,7 @@ class PanelApp
             if (fast && !Busy)
                 Text("Hint").Text = "Low-latency mirroring available. Use Adjust speaker timing to fine-tune sync.";
             if (!fast && !Busy && speakers.Any(s => s.Id == sourceId && s.Period < 480))
-                Text("Hint").Text = "Try another main output so this speaker can use low-latency mirroring.";
+                Text("Hint").Text = "Auto-calibrate can switch the main output for lower latency.";
         }
         Text("TimingHint").Text = sourceId != Audio.Cable && fast
             ? "Use a negative value to play a copy earlier when the driver allows. Positive values add delay."
@@ -728,10 +749,7 @@ class PanelApp
                 Btn("Calibrate").Click += delegate
                 {
                     if (pendingTest || calibration != null) { CancelTest(); return; }
-                    pendingTest = true;
-                    Warn("");
-                    if (!Busy) Start();
-                    Update();
+                    BeginCalibration();
                 };
                 Get<ComboBox>("Source").SelectionChanged += delegate
                 {

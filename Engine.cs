@@ -156,6 +156,41 @@ class OutputMix : Stream48
     public double mirrorDelay = 12;
     double lastPacket;
     int shortfalls;
+    double windowStart, highest, runnerUp;
+    int observations;
+
+    // Re-estimate the budget every second. Ignore a single outlier and let
+    // previous scheduler stalls age out instead of retaining a lifetime maximum.
+    internal void ObserveDelay(double stamp, double needed)
+    {
+        if (needed >= 120 || needed < -120) return;
+        double floor = period < 480 ? 0 : 12;
+        if (observations == 0)
+        {
+            highest = runnerUp = floor;
+            windowStart = stamp;
+        }
+        observations++;
+        if (needed >= highest) { runnerUp = highest; highest = needed; }
+        else if (needed > runnerUp) runnerUp = needed;
+        if (needed > mirrorDelay)
+        {
+            if (++shortfalls >= (period < 480 ? 3 : 2))
+            {
+                mirrorDelay = Math.Ceiling(Math.Min(runnerUp, needed));
+                locked = false;
+                shortfalls = 0;
+            }
+        }
+        else if (shortfalls > 0) shortfalls--;
+        if (stamp - windowStart >= 48000 && observations >= 24)
+        {
+            double next = Math.Ceiling(runnerUp);
+            if (next < mirrorDelay && (next == floor || mirrorDelay - next >= 2))
+                mirrorDelay = next;
+            observations = 0;
+        }
+    }
     public OutputMix(string id, bool mirror) : base(id, false, mirror)
     {
         direct = mirror;
@@ -230,17 +265,7 @@ class OutputMix : Stream48
         {
             double requiredMs = (end - src.epoch - src.head) / 48 + period / 48.0 + (period < 480 ? 0.25 : 2);
             requiredMs -= Math.Min(0, extraMs);
-            if (requiredMs > mirrorDelay && requiredMs < 120)
-            {
-                // Ignore isolated scheduler spikes on short-period devices.
-                if (period >= 480 || ++shortfalls >= 3)
-                {
-                    mirrorDelay = Math.Ceiling(requiredMs);
-                    locked = false;
-                    shortfalls = 0;
-                }
-            }
-            else if (shortfalls > 0) shortfalls--;
+            ObserveDelay(end, requiredMs);
             lastPacket = end;
         }
         double target = origin + written - src.epoch - ((direct ? mirrorDelay : 75) + extraMs) * 48;

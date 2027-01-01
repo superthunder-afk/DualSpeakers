@@ -146,7 +146,7 @@ sealed class Calibration
             var output = new Stream48(source, false);
             var sender = output.Service<Render>();
             output.client.Start();
-            Collect(taps, 650);
+            Collect(taps, 1800);
             var offsets = Measure(taps, sender, "Measuring");
             double before = offsets.Max() - offsets.Min();
             if (before <= .08)
@@ -174,7 +174,7 @@ sealed class Calibration
             double after = test.Max() - test.Min();
             Check();
             if (after + .04 >= before)
-                throw new Exception("No reliable improvement. Try a different main output.");
+                throw new Exception(String.Format("Measured {0:F2} ms gap. No reliable improvement. Try a different main output.", before));
             Status = String.Format("Windows timing gap improved from {0:F2} to {1:F2} ms.", before, after);
             Improved = true;
         }

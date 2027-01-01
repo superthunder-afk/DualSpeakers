@@ -6,6 +6,8 @@ Play Windows audio through two or more outputs at once. **One portable EXE. No V
 
 [Website](https://speakers.d1vy.in) · [Personal use license](LICENSE)
 
+**New in 3.4.0** — Direct playback now rechecks the buffer every second so temporary slowdowns no longer leave a lasting delay. Auto-calibrate can change the main output to let faster speakers mirror it. It also waits longer for the devices to settle before measuring.
+
 ## Get started
 
 Use 64-bit Windows with .NET Framework 4.8 and two or more enabled playback devices. If you are upgrading, exit the old version from the tray first.
@@ -26,7 +28,7 @@ Uncheck the box to disable startup. If you move the EXE, toggle the option off a
 
 ## Auto-calibrate
 
-1. Select your speakers and main output. Pause music, games and other audio.
+1. Select your speakers and pause music, games and other audio. In direct mode, Auto-calibrate may switch and save a different main output. To keep a specific main output, use manual timing controls instead.
 2. Click **Auto-calibrate**. The app starts playback if needed and plays three quiet test sounds. Leave playback running until the result appears.
 3. If a correction is needed, the app tries it and plays three more sounds to verify the change. It saves an improvement locally. Canceling, an unreliable reading or a failed check restores your previous timing.
 

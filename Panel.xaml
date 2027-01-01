@@ -54,7 +54,8 @@
    <Button Name="Reset" HorizontalAlignment="Left" Content="Reset delays" FontSize="12" Padding="9,4" Margin="0,6,0,0"/>
   </StackPanel>
  </Expander>
- <Border Height="1" Background="#DCE4E8" Margin="0,17,0,12"/>
+ <CheckBox Name="Login" Content="Start in the background with Windows" Margin="1,16,0,0" VerticalContentAlignment="Center" ToolTip="Restore selected speakers and saved timing at sign-in. Keep this EXE in the same folder."/>
+ <Border Height="1" Background="#DCE4E8" Margin="0,14,0,10"/>
  <DockPanel>
   <Button Name="HideButton" DockPanel.Dock="Right" Content="Hide to tray" Padding="10,5" FontSize="13"/>
   <Button Name="QuitButton" HorizontalAlignment="Left" Padding="3,5" Background="Transparent" Foreground="#526671" Content="Exit app" FontSize="13"/>

@@ -19,7 +19,8 @@ using Color = System.Windows.Media.Color;
 
 [assembly: AssemblyTitle("Dual Speakers")]
 [assembly: AssemblyProduct("Dual Speakers")]
-[assembly: AssemblyVersion("3.2.0.0")]
+[assembly: AssemblyVersion("3.3.0.0")]
+[assembly: AssemblyCopyright("Copyright 2027 superthunder-afk. Personal use only. Sales require written permission.")]
 class PanelApp
 {
     const string key = @"Local\DualSpeakers_Public_";
@@ -48,6 +49,56 @@ class PanelApp
     static volatile string failure;
     static DateTime launched, check;
     static DispatcherTimer timer;
+    static bool background;
+    static DateTime retryAt, deadline;
+    const string runKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string entry = "DualSpeakers";
+    static string LoginCommand { get { return "\"" + Assembly.GetExecutingAssembly().Location + "\" /startup"; } }
+
+    static void ConfigureLogin()
+    {
+        var box = Get<CheckBox>("Login");
+        try
+        {
+            using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(runKey))
+                box.IsChecked = key != null && key.GetValue(entry) != null;
+        }
+        catch { box.IsEnabled = false; return; }
+        box.Click += delegate
+        {
+            bool enable = box.IsChecked == true;
+            try
+            {
+                if (enable)
+                {
+                    if (speakers.Count(s => s.Pick) < 2) throw new Exception("Select two or more speakers first.");
+                    if (LoginCommand.Length > 260) throw new Exception("Move the EXE to a shorter path first.");
+                    Speaker.Preferred = sourceId;
+                    Speaker.Save(speakers);
+                }
+                using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(runKey))
+                {
+                    if (enable) key.SetValue(entry, LoginCommand);
+                    else key.DeleteValue(entry, false);
+                }
+                Warn("");
+            }
+            catch (Exception ex) { box.IsChecked = !enable; Warn(ex.Message); }
+        };
+    }
+
+    static void ResumeSaved()
+    {
+        if (Busy || DateTime.UtcNow < retryAt) return;
+        retryAt = DateTime.UtcNow.AddSeconds(4);
+        Scan();
+        if (Speaker.SavedSetReady(speakers)) Start();
+        else if (DateTime.UtcNow > deadline)
+        {
+            background = false;
+            icon.ShowBalloonTip(4000, "Dual Speakers", "Saved outputs unavailable. Connect them and click Refresh.", Forms.ToolTipIcon.Info);
+        }
+    }
     static bool Busy
     {
         get
@@ -85,6 +136,7 @@ class PanelApp
 
     static void Open()
     {
+        background = false;
         window.Show();
         window.WindowState = WindowState.Normal;
         window.Activate();
@@ -334,6 +386,7 @@ class PanelApp
         Btn("Power").Background = Ink(Busy ? "F1F6FA" : "66E9C0");
         Get<System.Windows.Shapes.Ellipse>("Led").Fill = Ink(routed ? "66E9C0" : Busy ? "FFCE7B" : "B6CCD4");
         Get<StackPanel>("Rows").IsEnabled = !Busy;
+        Get<CheckBox>("Login").IsEnabled = !testing;
         Btn("Refresh").IsEnabled = !Busy;
         Get<ComboBox>("Source").IsEnabled = !Busy && count >= 2;
         Text("Hint").Text = count < 2 ? "Select at least two speakers to start." :
@@ -452,6 +505,12 @@ class PanelApp
             return;
         }
 
+        if (!background)
+        {
+            Speaker.Preferred = sourceId;
+            Save();
+        }
+
         cancel = false;
         ready = false;
         failure = null;
@@ -468,6 +527,7 @@ class PanelApp
 
     static void Stop()
     {
+        background = false;
         if (pendingTest || calibration != null) CancelTest();
         cancel = true;
         Restore();
@@ -497,6 +557,7 @@ class PanelApp
                         return;
                 }
 
+            if (background && !Busy) ResumeSaved();
             if (!Busy)
                 return;
             if (failure != null)
@@ -511,6 +572,7 @@ class PanelApp
             if (!routed && ready)
             {
                 Route();
+                background = false;
                 Update();
             }
 
@@ -529,9 +591,11 @@ class PanelApp
         }
         catch (Exception e)
         {
+            bool quiet = background;
             Stop();
             Warn("Playback stopped. " + e.Message);
-            Open();
+            if (quiet) icon.ShowBalloonTip(4000, "Dual Speakers", "Could not restore playback. Open the tray controls to retry.", Forms.ToolTipIcon.Info);
+            else Open();
         }
     }
 
@@ -621,6 +685,7 @@ class PanelApp
     [STAThread]
     public static void Main(string[] args)
     {
+        background = args.Length > 0 && args[0].Equals("/startup", StringComparison.OrdinalIgnoreCase);
         int cmd = args.Length == 0 ? 0 : Array.IndexOf(commands, args[0].TrimStart('/', '-').ToLowerInvariant());
         if (cmd < 0)
             cmd = 0;
@@ -629,6 +694,7 @@ class PanelApp
         {
             if (!owner)
             {
+                if (background) return;
                 for (int retry = 0; retry < 20; retry++)
                     try
                     {
@@ -658,6 +724,7 @@ class PanelApp
                 window.MaxHeight = SystemParameters.WorkArea.Height - 10;
                 Forms.Application.EnableVisualStyles();
                 Tray();
+                ConfigureLogin();
                 Btn("Calibrate").Click += delegate
                 {
                     if (pendingTest || calibration != null) { CancelTest(); return; }
@@ -727,7 +794,9 @@ class PanelApp
                     Tick();
                 };
                 timer.Start();
-                if (cmd == 0)
+                if (background)
+                    deadline = DateTime.UtcNow.AddMinutes(2);
+                else if (cmd == 0)
                     Open();
                 else
                     Start();

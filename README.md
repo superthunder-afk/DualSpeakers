@@ -4,6 +4,8 @@ Play Windows audio through two or more outputs at once. **One portable EXE. No V
 
 **[Download DualSpeakers.exe](https://github.com/superthunder-afk/DualSpeakers/releases/latest/download/DualSpeakers.exe)** · [Releases and checksums](https://github.com/superthunder-afk/DualSpeakers/releases/latest)
 
+[Website](https://speakers.d1vy.in) · [Personal use license](LICENSE)
+
 ## Get started
 
 Use 64-bit Windows with .NET Framework 4.8 and two or more enabled playback devices. If you are upgrading, exit the old version from the tray first.
@@ -15,6 +17,12 @@ Use 64-bit Windows with .NET Framework 4.8 and two or more enabled playback devi
 5. Click **Stop** to stop mirroring and restore the previous output. Normal Windows playback continues.
 
 Closing the window hides the app in the system tray. Right-click the tray icon to turn playback on or off, reopen the controls, or exit. The Windows taskbar menu also offers **Turn on** and **Turn off**.
+
+## Start with Windows
+
+Keep the EXE in a permanent folder. Select your speakers and check **Start in the background with Windows**. At your next sign-in the app starts in the tray, restores your last selected outputs and uses your saved timing. It never runs calibration tones at sign-in. If a saved device is unavailable, the app retries for two minutes and then stays idle. Connect the device, open the tray controls, click **Refresh**, then **Start**.
+
+Uncheck the box to disable startup. If you move the EXE, toggle the option off and on again to register the new path.
 
 ## Auto-calibrate
 
@@ -59,3 +67,7 @@ The script uses the .NET Framework C# compiler and the WPF assemblies installed 
 | `DualSpeakers.exe /on` | Start with the saved outputs |
 | `DualSpeakers.exe /off` | Stop playback and keep the app available |
 | `DualSpeakers.exe /exit` | Stop playback and quit |
+
+## License
+
+Dual Speakers is source available for personal, noncommercial use. You may study, build and modify it for yourself. Sales, paid bundles and commercial use require prior written permission from superthunder-afk. Share the official download link. See the [full terms](LICENSE).

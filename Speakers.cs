@@ -76,6 +76,12 @@ class Speaker
     static Dictionary<string, string> stored = new Dictionary<string, string>();
     public static bool CablePresent;
     public static string Preferred;
+    public static bool SavedSetReady(List<Speaker> available)
+    {
+        var ids = stored.Where(p => p.Value.Split('|')[1] == "1").Select(p => p.Key).ToList();
+        return ids.Count >= 2 && ids.All(id => available.Any(s => s.Id == id)) &&
+            (Preferred == null || ids.Contains(Preferred) || Preferred == Audio.Cable);
+    }
     public static List<Speaker> List()
     {
         stored.Clear();

@@ -74,16 +74,20 @@ class Speaker
 
     static Dictionary<string, string> stored = new Dictionary<string, string>();
     public static bool CablePresent;
+    public static string Preferred;
     public static List<Speaker> List()
     {
         stored.Clear();
+        Preferred = null;
         CablePresent = false;
         Audio.Cable = null;
         if (File.Exists(PathName))
             foreach (string line in File.ReadAllLines(PathName))
             {
                 string[] parts = line.Split('|');
-                if (parts.Length == 3)
+                if (parts.Length == 2 && parts[0] == "main")
+                    Preferred = parts[1];
+                else if (parts.Length == 3)
                     stored[parts[0]] = line;
             }
 
@@ -146,6 +150,8 @@ class Speaker
         foreach (var s in items)
             stored[s.Id] = s.Id + "|" + (s.Pick ? "1" : "0") + "|" + s.Delay;
         Directory.CreateDirectory(Path.GetDirectoryName(PathName));
-        File.WriteAllLines(PathName, stored.Values.ToArray());
+        var lines = stored.Values.ToList();
+        if (Preferred != null) lines.Add("main|" + Preferred);
+        File.WriteAllLines(PathName, lines.ToArray());
     }
 }

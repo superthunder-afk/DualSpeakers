@@ -2,18 +2,13 @@
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Diagnostics;
+using System.Linq;
 
 // All positions below use 48 kHz stereo frames. No audio is written to disk.
 class Stream48 : Audio
 {
     public Stream48(string id, bool loop) : base(id)
     {
-        if (id == Audio.Cable && (rate != 48000 || ch != 2 || bits != 32 || tag != 3))
-        {
-            Marshal.FreeCoTaskMem(fmt);
-            throw new Exception("Set CABLE Input to 48 kHz stereo in Windows sound settings.");
-        }
-
         Open(loop);
     }
 
@@ -32,11 +27,64 @@ class InputMix : Stream48
     public int gaps;
     public long lastSound;
     Capture cap;
-    float[] samples = new float[65536];
+    readonly float[] samples, stereo;
+    double phase;
+    float previousLeft, previousRight;
     public InputMix(string id) : base(id, true)
     {
+        if (bits != 32 || tag != 3 || ch < 1 || rate < 8000)
+            throw new Exception("Choose a main output that supports Windows shared-mode audio.");
+        samples = new float[size * ch];
+        stereo = new float[2 * ((int)Math.Ceiling(size * 48000.0 / rate) + 4)];
         cap = Service<Capture>();
         client.Start();
+    }
+
+    // Loopback uses the native mix format. Carry fractional samples between
+    // packets so clocks such as 44.1 kHz do not lose a frame at each boundary.
+    void ConvertPacket(int n, double stamp)
+    {
+        if (ch == 2 && rate == 48000)
+        {
+            Packet(samples, n, stamp);
+            return;
+        }
+        double stride = rate / 48000.0;
+        double first = stamp + phase / stride;
+        int count = 0;
+        while (phase < n - 1)
+        {
+            int i = (int)Math.Floor(phase);
+            float fraction = (float)(phase - i);
+            float left = i < 0 ? previousLeft : samples[i * ch];
+            float right = i < 0 ? previousRight : samples[i * ch + (ch > 1 ? 1 : 0)];
+            int j = (i + 1) * ch;
+            float nextLeft = samples[j], nextRight = samples[j + (ch > 1 ? 1 : 0)];
+            if (ch >= 3)
+            {
+                if (i >= 0)
+                {
+                    left = left * .7f + samples[i * ch + 2] * .3f;
+                    right = right * .7f + samples[i * ch + 2] * .3f;
+                }
+                nextLeft = nextLeft * .7f + samples[j + 2] * .3f;
+                nextRight = nextRight * .7f + samples[j + 2] * .3f;
+            }
+            stereo[2 * count] = left + fraction * (nextLeft - left);
+            stereo[2 * count + 1] = right + fraction * (nextRight - right);
+            count++;
+            phase += stride;
+        }
+        phase -= n;
+        int last = (n - 1) * ch;
+        previousLeft = samples[last];
+        previousRight = samples[last + (ch > 1 ? 1 : 0)];
+        if (ch >= 3)
+        {
+            previousLeft = previousLeft * .7f + samples[last + 2] * .3f;
+            previousRight = previousRight * .7f + samples[last + 2] * .3f;
+        }
+        if (count > 0) Packet(stereo, count, first);
     }
 
     public virtual void Packet(float[] data, int n, double stamp)
@@ -48,7 +96,7 @@ class InputMix : Stream48
                 break;
             }
 
-        // Estimate the cable clock relative to the shared performance counter.
+        // Estimate the source clock relative to the shared performance counter.
         double measurement = stamp - head;
         if (head == 0 || Math.Abs(measurement - epoch) > 960)
         {
@@ -78,14 +126,14 @@ class InputMix : Stream48
             if (n == 0)
                 break;
             if ((flags & 2) != 0 || p == IntPtr.Zero)
-                Array.Clear(samples, 0, n * 2);
+                Array.Clear(samples, 0, n * ch);
             else
-                Marshal.Copy(p, samples, 0, n * 2);
+                Marshal.Copy(p, samples, 0, n * ch);
             cap.Release(n);
             double stamp = q * .0048;
             if ((flags & 4) != 0 || Math.Abs(stamp - Now()) > 24000)
-                stamp = Now() - n;
-            Packet(samples, n, stamp);
+                stamp = Now() - n * 48000.0 / rate;
+            ConvertPacket(n, stamp);
             cap.Next(out n);
         }
     }
@@ -100,11 +148,17 @@ class OutputMix : Stream48
     long written;
     double origin, read;
     bool locked;
+    readonly bool direct;
+    readonly int queue;
     float[] buffer = new float[32768];
     public double error, offset;
     public int resets, stalls;
-    public OutputMix(string id) : base(id, false)
+    public double mirrorDelay = 12;
+    double lastPacket;
+    public OutputMix(string id, bool mirror) : base(id, false)
     {
+        direct = mirror;
+        queue = direct ? 960 : 1920;
         render = Service<Render>();
         timing = new Stream48(id, true);
         packets = timing.Service<Capture>();
@@ -114,9 +168,9 @@ class OutputMix : Stream48
     public void Start()
     {
         IntPtr p;
-        render.Get(1920, out p);
-        render.Release(1920, 2);
-        written = 1920;
+        render.Get(queue, out p);
+        render.Release(queue, 2);
+        written = queue;
         client.Start();
         origin = Now();
     }
@@ -125,7 +179,7 @@ class OutputMix : Stream48
     {
         int pad;
         client.Pad(out pad);
-        int n = 1920 - pad;
+        int n = queue - pad;
         if (n < 240)
             return;
         // Use the timestamps of mixed output packets. Never copy the output data.
@@ -149,7 +203,7 @@ class OutputMix : Stream48
         client.Pad(out check);
         if (check != pad)
             return;
-        if (pad == 0)
+        if (pad == 0 && (!direct || Math.Abs(end - written - origin) > 360))
         {
             stalls++;
             locked = false;
@@ -167,7 +221,19 @@ class OutputMix : Stream48
         }
 
         offset = origin + written - Now();
-        double target = origin + written - src.epoch - (75 + extraMs) * 48;
+        // Different drivers timestamp their engine packets at different depths.
+        // Budget one complete period beyond the most recent source packet.
+        if (direct && src.head > 2400 && end > lastPacket)
+        {
+            double requiredMs = (end - src.epoch - src.head) / 48 + 12;
+            if (requiredMs > mirrorDelay && requiredMs < 120)
+            {
+                mirrorDelay = Math.Ceiling(requiredMs);
+                locked = false;
+            }
+            lastPacket = end;
+        }
+        double target = origin + written - src.epoch - ((direct ? mirrorDelay : 75) + extraMs) * 48;
         bool active = src.head > 4800 && end != 0;
         if (!active)
             locked = false;
@@ -184,6 +250,13 @@ class OutputMix : Stream48
         error = target - read;
         // Small smooth changes in read speed compensate for independent oscillator drift.
         double step = 1 + Math.Max(-.002, Math.Min(.002, error / 9600));
+        if (direct && active)
+        {
+            // Postpone submitting frames that have not arrived on loopback yet.
+            int available = (int)Math.Floor((src.head - 2 - read) / step);
+            if (available < 480) return;
+            n = Math.Min(available / 480 * 480, n);
+        }
         for (int k = 0; k < n; k++, read += step)
         {
             long i = (long)read;
@@ -213,34 +286,40 @@ class Bridge
     [DllImport("winmm.dll")]
     public static extern uint timeEndPeriod(uint value);
     public InputMix src;
-    readonly OutputMix[] outputs;
+    public readonly OutputMix[] outputs;
     readonly Speaker[] selected;
     Stream48 keep;
     Render silent;
     Volume vol;
     double tick;
     float gain = 1;
-    public Bridge(Speaker[] chosen)
+    public readonly bool Direct;
+    public Bridge(Speaker[] chosen, string sourceId)
     {
-        if (chosen.Length < 2)
+        if (chosen.Select(s => s.Id).Distinct().Count() < 2 || sourceId == null)
             throw new Exception("Select at least two speakers.");
-        selected = chosen;
-        src = new InputMix(Audio.Cable);
-        keep = new Stream48(Audio.Cable, false);
+        Direct = sourceId != Audio.Cable;
+        if (Direct && !chosen.Any(s => s.Id == sourceId))
+            throw new Exception("Select a main speaker.");
+        // Windows plays the original stream on the main endpoint. Writing the
+        // captured audio back to it would create a feedback loop.
+        selected = chosen.Where(s => s.Id != sourceId).ToArray();
+        src = new InputMix(sourceId);
+        keep = new Stream48(sourceId, false);
         silent = keep.Service<Render>();
         Fill();
         keep.client.Start();
         vol = Audio.Activate<Volume>(src.device);
-        outputs = new OutputMix[chosen.Length];
-        for (int i = 0; i < chosen.Length; i++)
+        outputs = new OutputMix[selected.Length];
+        for (int i = 0; i < selected.Length; i++)
         {
             try
             {
-                outputs[i] = new OutputMix(chosen[i].Id);
+                outputs[i] = new OutputMix(selected[i].Id, Direct);
             }
             catch (Exception ex)
             {
-                throw new Exception("Cannot open " + chosen[i].Label + ". " + ex.Message);
+                throw new Exception("Cannot open " + selected[i].Label + ". " + ex.Message);
             }
         }
 

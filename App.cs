@@ -19,7 +19,7 @@ using Color = System.Windows.Media.Color;
 
 [assembly: AssemblyTitle("Dual Speakers")]
 [assembly: AssemblyProduct("Dual Speakers")]
-[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyVersion("3.0.0.0")]
 class PanelApp
 {
     const string key = @"Local\DualSpeakers_Public_";
@@ -37,6 +37,8 @@ class PanelApp
     static Forms.ToolStripItem toggle;
     static List<Speaker> speakers = new List<Speaker>();
     static string[] prior = new string[3];
+    static string sourceId;
+    static bool fillingSources;
     static bool routed, closing;
     static Thread thread;
     static volatile bool cancel, ready;
@@ -144,6 +146,7 @@ class PanelApp
             pick.Click += delegate
             {
                 s.Pick = pick.IsChecked == true;
+                BuildSources();
                 Save();
                 BuildTiming();
                 Update();
@@ -153,14 +156,37 @@ class PanelApp
 
         if (speakers.Count == 0)
             rows.Children.Add(new TextBlock { Text = "No speakers found", Margin = new Thickness(8, 20, 0, 20) });
+        BuildSources();
         BuildTiming();
+    }
+
+    // Only checked speakers can act as the main output. With no preference,
+    // follow the Windows default if it is among the checked devices.
+    static void BuildSources()
+    {
+        var combo = Get<ComboBox>("Source");
+        fillingSources = true;
+        combo.Items.Clear();
+        string current = null;
+        try { current = Audio.Default(0); } catch { }
+        var selected = speakers.Where(s => s.Pick).ToList();
+        foreach (var s in selected)
+            combo.Items.Add(new ComboBoxItem { Content = s.Label + "  ·  " + s.Detail, Tag = s.Id });
+        if (Speaker.CablePresent && selected.Count >= 2)
+            combo.Items.Add(new ComboBoxItem { Content = "VB-CABLE  ·  Delay all outputs", Tag = Audio.Cable });
+        string preferred = Speaker.Preferred;
+        if (preferred == null || !combo.Items.Cast<ComboBoxItem>().Any(o => (string)o.Tag == preferred))
+            preferred = selected.Any(s => s.Id == current) ? current : selected.Select(s => s.Id).FirstOrDefault();
+        combo.SelectedItem = combo.Items.Cast<ComboBoxItem>().FirstOrDefault(o => (string)o.Tag == preferred);
+        sourceId = preferred;
+        fillingSources = false;
     }
 
     static void BuildTiming()
     {
         var panel = Get<StackPanel>("Delays");
         panel.Children.Clear();
-        foreach (var item in speakers.Where(v => v.Pick))
+        foreach (var item in speakers.Where(v => v.Pick && v.Id != sourceId))
         {
             Speaker s = item;
             var row = new DockPanel
@@ -251,7 +277,7 @@ class PanelApp
     static void Update()
     {
         int count = speakers.Count(s => s.Pick);
-        bool can = count >= 2 && Speaker.CablePresent;
+        bool can = count >= 2 && sourceId != null;
         string state = routed ? "On" : Busy ? "Starting" : "Off";
         Text("Status").Text = routed ? "Playback on" : Busy ? "Starting…" : "Playback off";
         Text("Summary").Text = count + (count == 1 ? " speaker" : " speakers") + (routed ? " active" : " selected");
@@ -261,7 +287,14 @@ class PanelApp
         Get<System.Windows.Shapes.Ellipse>("Led").Fill = Ink(routed ? "66E9C0" : Busy ? "FFCE7B" : "B6CCD4");
         Get<StackPanel>("Rows").IsEnabled = !Busy;
         Btn("Refresh").IsEnabled = !Busy;
-        Text("Hint").Text = Busy ? "Stop playback to change speakers." : !Speaker.CablePresent ? "Install VB-CABLE and enable CABLE Input, then refresh." : count < 2 ? "Select at least two speakers to start." : "Connect more speakers and click Refresh to add them.";
+        Get<ComboBox>("Source").IsEnabled = !Busy && count >= 2;
+        Text("Hint").Text = count < 2 ? "Select at least two speakers to start." :
+            Busy ? "Stop playback to change speakers." :
+            sourceId == Audio.Cable ? "All selected speakers share the virtual cable." :
+            "Other speakers mirror the main speaker. A small delay is possible.";
+        Text("TimingHint").Text = sourceId != null && sourceId == Audio.Cable
+            ? "Add delay to the speaker you hear first."
+            : "Only mirrored speakers can be delayed. Try swapping the main speaker if you hear an echo.";
         icon.Text = "Dual Speakers  |  " + state + "  |  " + count + " selected";
         toggle.Text = Busy ? "Turn off" : "Turn on";
         toggle.Enabled = Busy || can;
@@ -272,16 +305,18 @@ class PanelApp
         for (int i = 0; i < 3; i++)
             prior[i] = Audio.Default(i);
         for (int i = 0; i < 2; i++)
-            if (prior[i] == Audio.Cable)
+            if (sourceId == Audio.Cable && prior[i] == Audio.Cable)
                 prior[i] = speakers.First(s => s.Pick).Id;
-        var policy = (Policy)new PolicyClass();
         routed = true;
+        if (prior[0] == sourceId && prior[1] == sourceId)
+            return;
+        var policy = (Policy)new PolicyClass();
         for (int i = 0; i < 2; i++)
-            policy.SetDefaultEndpoint(Audio.Cable, i);
+            policy.SetDefaultEndpoint(sourceId, i);
         if (Audio.Default(2) != prior[2])
             policy.SetDefaultEndpoint(prior[2], 2);
-        if (Audio.Default(0) != Audio.Cable || Audio.Default(1) != Audio.Cable)
-            throw new Exception("Windows could not select CABLE Input.");
+        if (Audio.Default(0) != sourceId || Audio.Default(1) != sourceId)
+            throw new Exception("Windows could not select the main output.");
     }
 
     static void Restore()
@@ -292,7 +327,7 @@ class PanelApp
         {
             try
             {
-                if (Audio.Default(i) == Audio.Cable)
+                if (prior[i] != sourceId && Audio.Default(i) == sourceId)
                     ((Policy)new PolicyClass()).SetDefaultEndpoint(prior[i], i);
             }
             catch
@@ -317,7 +352,7 @@ class PanelApp
         Audio.resources = new List<object>();
         try
         {
-            Bridge b = new Bridge(chosen);
+            Bridge b = new Bridge(chosen, sourceId);
             double last = Stream48.Now(), start = last;
             long previous = 0;
             while (!cancel)
@@ -327,14 +362,14 @@ class PanelApp
                 if (t - last > 24000)
                 {
                     if (b.src.head == previous)
-                        throw new Exception("The virtual cable stopped.");
+                        throw new Exception("The main audio output stopped. Check its connection and refresh.");
                     previous = b.src.head;
                     if (t - start >= 48000)
                         ready = true;
                     last = t;
                 }
 
-                Thread.Sleep(3);
+                Thread.Sleep(b.Direct ? 1 : 3);
             }
         }
         catch (Exception e)
@@ -352,9 +387,8 @@ class PanelApp
     {
         if (Busy)
             return;
-        Scan();
         var chosen = speakers.Where(s => s.Pick).ToArray();
-        if (chosen.Length < 2 || !Speaker.CablePresent)
+        if (chosen.Length < 2 || sourceId == null)
         {
             Open();
             return;
@@ -426,7 +460,7 @@ class PanelApp
             if (routed && DateTime.UtcNow > check)
             {
                 check = DateTime.UtcNow.AddMilliseconds(600);
-                if (Audio.Default(0) != Audio.Cable)
+                if (Audio.Default(0) != sourceId)
                 {
                     Stop();
                     Warn("Playback stopped because the Windows output changed.");
@@ -564,6 +598,16 @@ class PanelApp
                 window.MaxHeight = SystemParameters.WorkArea.Height - 10;
                 Forms.Application.EnableVisualStyles();
                 Tray();
+                Get<ComboBox>("Source").SelectionChanged += delegate
+                {
+                    if (fillingSources || Busy) return;
+                    var item = Get<ComboBox>("Source").SelectedItem as ComboBoxItem;
+                    if (item == null) return;
+                    Speaker.Preferred = sourceId = (string)item.Tag;
+                    Save();
+                    BuildTiming();
+                    Update();
+                };
                 Scan();
                 Btn("Power").Click += delegate
                 {

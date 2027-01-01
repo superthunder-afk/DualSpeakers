@@ -6,7 +6,7 @@ try {
     if (!(Test-Path $compiler)) { throw 'Install the 64-bit .NET Framework 4.8 runtime.' }
     $refs = 'WindowsBase','PresentationCore','PresentationFramework' |
         ForEach-Object { "/r:$fx\WPF\$_.dll" }
-    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /win32icon:Speakers.ico /resource:Panel.xaml,Panel.xaml /r:System.Xaml.dll $refs /out:DualSpeakers.exe Core.cs Speakers.cs Engine.cs App.cs
+    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /win32icon:Speakers.ico /resource:Panel.xaml,Panel.xaml /r:System.Xaml.dll $refs /out:DualSpeakers.exe Core.cs Speakers.cs Engine.cs Calibration.cs App.cs
     if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
     Write-Output "Built $PSScriptRoot\DualSpeakers.exe"
 } finally {

@@ -16,6 +16,14 @@ Use 64-bit Windows with .NET Framework 4.8 and two or more enabled playback devi
 
 Closing the window hides the app in the system tray. Right-click the tray icon to turn playback on or off, reopen the controls, or exit. The Windows taskbar menu also offers **Turn on** and **Turn off**.
 
+## Auto-calibrate
+
+1. Select your speakers and main output. Pause music, games and other audio.
+2. Click **Auto-calibrate**. The app starts playback if needed and plays three quiet test sounds. Leave playback running until the result appears.
+3. If a correction is needed, the app tries it and plays three more sounds to verify the change. It saves an improvement locally. Canceling, an unreliable reading or a failed check restores your previous timing.
+
+The test compares Windows playback timestamps. It uses no microphone and keeps test audio only in memory. It cannot measure the room, speaker electronics or Bluetooth processing after the sound leaves Windows. Run it again after changing your speakers or main output. If a test fails, check for muted devices, pause other audio and try again.
+
 ## If you hear an echo
 
 Windows plays audio directly through the main speaker. Dual Speakers copies the mix to other speakers using Windows WASAPI loopback. Version 3.1 requests a shorter shared audio period on compatible mirrored outputs and tracks their clocks to reduce drift. If the driver or another application prevents this, playback falls back to standard buffering.

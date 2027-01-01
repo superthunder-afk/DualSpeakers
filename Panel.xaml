@@ -42,6 +42,8 @@
  <TextBlock Text="Main output" Margin="1,12,0,5" FontWeight="SemiBold"/>
  <ComboBox Name="Source" AutomationProperties.Name="Main output" FontSize="13" Padding="8,6" HorizontalContentAlignment="Stretch"/>
  <TextBlock Name="Hint" TextWrapping="Wrap" FontSize="13" Margin="2,9,0,0" Foreground="#536873"/>
+ <Button Name="Calibrate" Content="Auto-calibrate" Margin="0,12,0,0" Background="#C7F3E6" Foreground="#0C473C" Padding="10,9"/>
+ <TextBlock Name="CalibrationInfo" TextWrapping="Wrap" FontSize="13" Margin="2,6,0,0" Foreground="#465E69"/>
  <TextBlock Name="Warning" TextWrapping="Wrap" FontSize="13" Foreground="#AC321E" Margin="2,8,0,0" Visibility="Collapsed"/>
  <Expander Name="Timing" Margin="0,15,0,0" Header="Adjust speaker timing" FontWeight="SemiBold">
   <StackPanel Margin="2,9,2,0" TextElement.FontWeight="Normal">

@@ -19,7 +19,7 @@ using Color = System.Windows.Media.Color;
 
 [assembly: AssemblyTitle("Dual Speakers")]
 [assembly: AssemblyProduct("Dual Speakers")]
-[assembly: AssemblyVersion("3.1.0.0")]
+[assembly: AssemblyVersion("3.2.0.0")]
 class PanelApp
 {
     const string key = @"Local\DualSpeakers_Public_";
@@ -39,6 +39,9 @@ class PanelApp
     static string[] prior = new string[3];
     static string sourceId;
     static bool fillingSources;
+    static Calibration calibration;
+    static bool pendingTest;
+    static string result;
     static bool routed, closing;
     static Thread thread;
     static volatile bool cancel, ready;
@@ -186,6 +189,7 @@ class PanelApp
 
     static void BuildTiming()
     {
+        result = null;
         var panel = Get<StackPanel>("Delays");
         panel.Children.Clear();
         foreach (var item in speakers.Where(v => v.Pick && v.Id != sourceId))
@@ -214,6 +218,8 @@ class PanelApp
                 if (!Double.TryParse(val.Text, out input) || double.IsNaN(input))
                     input = s.Delay / 100.0;
                 s.Delay = (int)Math.Round(Math.Max(minimum, Math.Min(500, input + delta)) * 100);
+                result = null;
+                Update();
                 val.Text = (s.Delay / 100.0).ToString("0.##");
                 Save();
             };
@@ -277,10 +283,49 @@ class PanelApp
         Get<Expander>("Timing").IsEnabled = panel.Children.Count > 0;
     }
 
+    static void CancelTest()
+    {
+        pendingTest = false;
+        if (calibration != null) calibration.Cancel();
+        calibration = null;
+        BuildTiming();
+        result = "Canceled. Previous timing restored.";
+        Update();
+    }
+
+    static void TestProgress()
+    {
+        if (pendingTest && routed)
+        {
+            pendingTest = false;
+            calibration = new Calibration(speakers.Where(s => s.Pick).ToArray(), sourceId);
+            calibration.Start();
+        }
+        if (calibration == null) return;
+        if (!calibration.Done)
+        {
+            Text("CalibrationInfo").Text = calibration.Status;
+            return;
+        }
+        var finished = calibration;
+        calibration = null;
+        if (finished.Improved) Save();
+        BuildTiming();
+        result = finished.Status;
+        Update();
+    }
+
     static void Update()
     {
         int count = speakers.Count(s => s.Pick);
         bool can = count >= 2 && sourceId != null;
+        bool testing = pendingTest || calibration != null;
+        Btn("Calibrate").IsEnabled = can;
+        Btn("Calibrate").Content = testing ? "Cancel calibration" : "Auto-calibrate";
+        Get<Expander>("Timing").IsEnabled = !testing && count >= 2;
+        Text("CalibrationInfo").Text = testing ? "Preparing test…" :
+            result ?? (Busy ? "Pause other audio first. Plays quiet test sounds without a microphone." :
+            "Starts playback and plays quiet test sounds. Pause other audio first.");
         string state = routed ? "On" : Busy ? "Starting" : "Off";
         Text("Status").Text = routed ? "Playback on" : Busy ? "Starting…" : "Playback off";
         Text("Summary").Text = count + (count == 1 ? " speaker" : " speakers") + (routed ? " active" : " selected");
@@ -423,6 +468,7 @@ class PanelApp
 
     static void Stop()
     {
+        if (pendingTest || calibration != null) CancelTest();
         cancel = true;
         Restore();
         if (thread != null)
@@ -470,6 +516,7 @@ class PanelApp
 
             if (!routed && (DateTime.UtcNow - launched).TotalSeconds > 10)
                 throw new Exception("Audio devices took too long to start.");
+            TestProgress();
             if (routed && DateTime.UtcNow > check)
             {
                 check = DateTime.UtcNow.AddMilliseconds(600);
@@ -611,6 +658,14 @@ class PanelApp
                 window.MaxHeight = SystemParameters.WorkArea.Height - 10;
                 Forms.Application.EnableVisualStyles();
                 Tray();
+                Btn("Calibrate").Click += delegate
+                {
+                    if (pendingTest || calibration != null) { CancelTest(); return; }
+                    pendingTest = true;
+                    Warn("");
+                    if (!Busy) Start();
+                    Update();
+                };
                 Get<ComboBox>("Source").SelectionChanged += delegate
                 {
                     if (fillingSources || Busy) return;
@@ -639,6 +694,7 @@ class PanelApp
                         s.Delay = s.DefaultDelay;
                     Save();
                     BuildTiming();
+                    Update();
                 };
                 Btn("HideButton").Click += delegate
                 {

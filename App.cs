@@ -19,9 +19,9 @@ using Color = System.Windows.Media.Color;
 
 [assembly: AssemblyTitle("Dual Speakers")]
 [assembly: AssemblyProduct("Dual Speakers")]
-[assembly: AssemblyVersion("3.4.0.0")]
+[assembly: AssemblyVersion("3.5.0.0")]
 [assembly: AssemblyCopyright("Copyright 2027 superthunder-afk. Personal use only. Sales require written permission.")]
-class PanelApp
+partial class PanelApp
 {
     const string key = @"Local\DualSpeakers_Public_";
     static readonly string[] commands =
@@ -664,6 +664,7 @@ class PanelApp
             Get<Expander>("Timing").IsExpanded = true;
         });
         menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("Check for updates", null, delegate { Open(); CheckRelease(true); });
         menu.Items.Add("Exit", null, delegate
         {
             Command(3);
@@ -706,6 +707,18 @@ class PanelApp
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args.Length == 1 && (args[0] == "/updated" || args[0] == "/updated-on"))
+        {
+            bool resume = args[0] == "/updated-on";
+            for (int i = 0; i < 160; i++)
+            {
+                Mutex previous;
+                if (!Mutex.TryOpenExisting(key + "Owner", out previous)) break;
+                previous.Dispose();
+                Thread.Sleep(50);
+            }
+            args = new[] { resume ? "/on" : "/show" };
+        }
         background = args.Length > 0 && args[0].Equals("/startup", StringComparison.OrdinalIgnoreCase);
         int cmd = args.Length == 0 ? 0 : Array.IndexOf(commands, args[0].TrimStart('/', '-').ToLowerInvariant());
         if (cmd < 0)
@@ -745,6 +758,7 @@ class PanelApp
                 window.MaxHeight = SystemParameters.WorkArea.Height - 10;
                 Forms.Application.EnableVisualStyles();
                 Tray();
+                ConfigureUpdates();
                 ConfigureLogin();
                 Btn("Calibrate").Click += delegate
                 {

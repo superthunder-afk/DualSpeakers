@@ -1,12 +1,20 @@
 # Dual Speakers
 
-Play Windows audio through two or more outputs at once. **One portable EXE. No VB-CABLE installation required.**
+Play audio through two or more speakers or headphones at the same time on Windows 10 and 11. **One portable EXE. No VB-CABLE installation required.**
 
 **[Download DualSpeakers.exe](https://github.com/superthunder-afk/DualSpeakers/releases/latest/download/DualSpeakers.exe)** · [Releases and checksums](https://github.com/superthunder-afk/DualSpeakers/releases/latest)
 
 [Website](https://speakers.d1vy.in) · [Personal use license](LICENSE)
 
-**New in 3.4.0** — Direct playback now rechecks the buffer every second so temporary slowdowns no longer leave a lasting delay. Auto-calibrate can change the main output to let faster speakers mirror it. It also waits longer for the devices to settle before measuring.
+[Windows dual audio setup guide](https://speakers.d1vy.in/play-audio-on-two-devices/) · [Fix speaker echo and delay](https://speakers.d1vy.in/fix-speaker-delay/)
+
+## In-app updates
+
+Starting with v3.5, Dual Speakers checks GitHub for a newer stable release shortly after opening and every 24 hours while running. Click **Update & restart** when ready. Playback pauses briefly and resumes if it was on. The app keeps your speaker settings, calibration and startup path. Use a writable folder. The previous EXE is kept next to the app with a `.previous` suffix.
+
+Version 3.4 and earlier require one final manual upgrade. Exit from the tray, download the new EXE and replace the old one at the same path.
+
+Uncheck **Automatically check GitHub for updates** to turn off scheduled checks. **Check for updates** still works on demand. Update requests go to GitHub, which receives the app version and normal connection information. Speaker preferences and audio stay local. Downloads are checked against GitHub's SHA-256 digest, asset size and assembly identity. The EXE is unsigned. Only install updates if you trust this repository.
 
 ## Get started
 
@@ -60,6 +68,10 @@ On 64-bit Windows with .NET Framework 4.8, run this command in PowerShell from t
 ```
 
 The script uses the .NET Framework C# compiler and the WPF assemblies installed with Windows. It creates `DualSpeakers.exe` in the same folder. No NuGet packages are needed.
+
+### Publish an update
+
+Increase AssemblyVersion in App.cs, for example to `3.6.0.0`, then run Build.ps1. Create a new stable GitHub release with the matching tag `v3.6.0`, attach the resulting `DualSpeakers.exe` under that exact name, and mark the release as latest. Verify that GitHub reports a SHA-256 digest for the uploaded asset. The updater ignores drafts, prereleases and older versions. A source commit alone does not trigger an update.
 
 ## Command line
 

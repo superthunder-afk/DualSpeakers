@@ -1,0 +1,644 @@
+﻿using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Markup;
+using System.Windows.Shell;
+using System.Windows.Threading;
+using Forms = System.Windows.Forms;
+using Drawing = System.Drawing;
+using Button = System.Windows.Controls.Button;
+using Color = System.Windows.Media.Color;
+
+[assembly: AssemblyTitle("Dual Speakers")]
+[assembly: AssemblyProduct("Dual Speakers")]
+[assembly: AssemblyVersion("2.1.0.0")]
+class PanelApp
+{
+    const string key = @"Local\DualSpeakers_Public_";
+    static readonly string[] commands =
+    {
+        "show",
+        "on",
+        "off",
+        "exit"
+    };
+    static EventWaitHandle[] signals = new EventWaitHandle[4];
+    static Application app;
+    static Window window;
+    static Forms.NotifyIcon icon;
+    static Forms.ToolStripItem toggle;
+    static List<Speaker> speakers = new List<Speaker>();
+    static string[] prior = new string[3];
+    static bool routed, closing;
+    static Thread thread;
+    static volatile bool cancel, ready;
+    static volatile string failure;
+    static DateTime launched, check;
+    static DispatcherTimer timer;
+    static bool Busy
+    {
+        get
+        {
+            return thread != null;
+        }
+    }
+
+    static T Get<T>(string name)
+        where T : class
+    {
+        return window.FindName(name) as T;
+    }
+
+    static Button Btn(string name)
+    {
+        return Get<Button>(name);
+    }
+
+    static TextBlock Text(string name)
+    {
+        return Get<TextBlock>(name);
+    }
+
+    static Brush Ink(string hex)
+    {
+        return new SolidColorBrush((Color)ColorConverter.ConvertFromString("#" + hex));
+    }
+
+    static void Warn(string text)
+    {
+        Text("Warning").Text = text;
+        Text("Warning").Visibility = String.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    static void Open()
+    {
+        window.Show();
+        window.WindowState = WindowState.Normal;
+        window.Activate();
+        window.Focus();
+    }
+
+    static void Save()
+    {
+        try
+        {
+            Speaker.Save(speakers);
+        }
+        catch (Exception e)
+        {
+            Warn("Could not save device choices. " + e.Message);
+        }
+    }
+
+    static void Scan()
+    {
+        if (Busy)
+            return;
+        try
+        {
+            speakers = Speaker.List();
+            Warn("");
+        }
+        catch (Exception e)
+        {
+            speakers.Clear();
+            Warn("Cannot read Windows outputs. " + e.Message);
+        }
+
+        BuildRows();
+        Update();
+    }
+
+    static void BuildRows()
+    {
+        var rows = Get<StackPanel>("Rows");
+        rows.Children.Clear();
+        foreach (var item in speakers)
+        {
+            Speaker s = item;
+            if (rows.Children.Count > 0)
+                rows.Children.Add(new Border { Height = 1, Background = Ink("E6ECEF") });
+            var label = new StackPanel
+            {
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            label.Children.Add(new TextBlock { Text = s.Label, FontWeight = FontWeights.SemiBold, FontSize = 15, TextWrapping = TextWrapping.Wrap });
+            label.Children.Add(new TextBlock { Text = s.Detail, Foreground = Ink("566F7B"), FontSize = 12, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap });
+            var pick = new CheckBox
+            {
+                Content = label,
+                IsChecked = s.Pick,
+                Margin = new Thickness(2, 12, 2, 12),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            System.Windows.Automation.AutomationProperties.SetName(pick, s.Label);
+            pick.Click += delegate
+            {
+                s.Pick = pick.IsChecked == true;
+                Save();
+                BuildTiming();
+                Update();
+            };
+            rows.Children.Add(pick);
+        }
+
+        if (speakers.Count == 0)
+            rows.Children.Add(new TextBlock { Text = "No speakers found", Margin = new Thickness(8, 20, 0, 20) });
+        BuildTiming();
+    }
+
+    static void BuildTiming()
+    {
+        var panel = Get<StackPanel>("Delays");
+        panel.Children.Clear();
+        foreach (var item in speakers.Where(v => v.Pick))
+        {
+            Speaker s = item;
+            var row = new DockPanel
+            {
+                Margin = new Thickness(0, 3, 0, 3)
+            };
+            var val = new TextBox
+            {
+                Text = (s.Delay / 100.0).ToString("0.##"),
+                Width = 65,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                BorderBrush = Ink("CBD8DF"),
+                Padding = new Thickness(2),
+                MaxLength = 7,
+                ToolTip = "Delay in milliseconds, 0 to 500"
+            };
+            System.Windows.Automation.AutomationProperties.SetName(val, s.Label + " delay in milliseconds");
+            Action<int> adjust = delegate (int delta)
+            {
+                double input;
+                if (!Double.TryParse(val.Text, out input) || double.IsNaN(input))
+                    input = s.Delay / 100.0;
+                s.Delay = (int)Math.Round(Math.Max(0, Math.Min(500, input + delta)) * 100);
+                val.Text = (s.Delay / 100.0).ToString("0.##");
+                Save();
+            };
+            val.LostKeyboardFocus += delegate
+            {
+                adjust(0);
+            };
+            val.KeyDown += delegate (object sender, System.Windows.Input.KeyEventArgs ev)
+            {
+                if (ev.Key == System.Windows.Input.Key.Enter)
+                {
+                    adjust(0);
+                    ev.Handled = true;
+                }
+            };
+            var minus = new Button
+            {
+                Content = "−",
+                Width = 29,
+                Padding = new Thickness(2, 3, 2, 3),
+                ToolTip = "Decrease by 1 ms"
+            };
+            var plus = new Button
+            {
+                Content = "+",
+                Width = 29,
+                Padding = new Thickness(2, 3, 2, 3),
+                ToolTip = "Increase by 1 ms"
+            };
+            minus.Click += delegate
+            {
+                adjust(-1);
+            };
+            plus.Click += delegate
+            {
+                adjust(1);
+            };
+            foreach (FrameworkElement el in new FrameworkElement[]
+            {
+                new TextBlock
+                {
+                    Text = "ms",
+                    VerticalAlignment = VerticalAlignment.Center
+                },
+                plus,
+                val,
+                minus
+            }
+
+            )
+            {
+                el.Margin = new Thickness(5, 0, 0, 0);
+                DockPanel.SetDock(el, Dock.Right);
+                row.Children.Add(el);
+            }
+
+            row.Children.Add(new TextBlock { Text = s.Label, ToolTip = s.Label, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            panel.Children.Add(row);
+        }
+
+        Get<Expander>("Timing").IsEnabled = panel.Children.Count > 0;
+    }
+
+    static void Update()
+    {
+        int count = speakers.Count(s => s.Pick);
+        bool can = count >= 2 && Speaker.CablePresent;
+        string state = routed ? "On" : Busy ? "Starting" : "Off";
+        Text("Status").Text = routed ? "Playback on" : Busy ? "Starting…" : "Playback off";
+        Text("Summary").Text = count + (count == 1 ? " speaker" : " speakers") + (routed ? " active" : " selected");
+        Btn("Power").Content = Busy ? "Stop" : "Start";
+        Btn("Power").IsEnabled = Busy || can;
+        Btn("Power").Background = Ink(Busy ? "F1F6FA" : "66E9C0");
+        Get<System.Windows.Shapes.Ellipse>("Led").Fill = Ink(routed ? "66E9C0" : Busy ? "FFCE7B" : "B6CCD4");
+        Get<StackPanel>("Rows").IsEnabled = !Busy;
+        Btn("Refresh").IsEnabled = !Busy;
+        Text("Hint").Text = Busy ? "Stop playback to change speakers." : !Speaker.CablePresent ? "Install VB-CABLE and enable CABLE Input, then refresh." : count < 2 ? "Select at least two speakers to start." : "Connect more speakers and click Refresh to add them.";
+        icon.Text = "Dual Speakers  |  " + state + "  |  " + count + " selected";
+        toggle.Text = Busy ? "Turn off" : "Turn on";
+        toggle.Enabled = Busy || can;
+    }
+
+    static void Route()
+    {
+        for (int i = 0; i < 3; i++)
+            prior[i] = Audio.Default(i);
+        for (int i = 0; i < 2; i++)
+            if (prior[i] == Audio.Cable)
+                prior[i] = speakers.First(s => s.Pick).Id;
+        var policy = (Policy)new PolicyClass();
+        routed = true;
+        for (int i = 0; i < 2; i++)
+            policy.SetDefaultEndpoint(Audio.Cable, i);
+        if (Audio.Default(2) != prior[2])
+            policy.SetDefaultEndpoint(prior[2], 2);
+        if (Audio.Default(0) != Audio.Cable || Audio.Default(1) != Audio.Cable)
+            throw new Exception("Windows could not select CABLE Input.");
+    }
+
+    static void Restore()
+    {
+        if (!routed)
+            return;
+        for (int i = 0; i < 2; i++)
+        {
+            try
+            {
+                if (Audio.Default(i) == Audio.Cable)
+                    ((Policy)new PolicyClass()).SetDefaultEndpoint(prior[i], i);
+            }
+            catch
+            {
+                try
+                {
+                    ((Policy)new PolicyClass()).SetDefaultEndpoint(speakers.First(s => s.Pick).Id, i);
+                }
+                catch
+                {
+                    Warn("Select your usual output in Windows sound settings.");
+                }
+            }
+        }
+
+        routed = false;
+    }
+
+    static void Play(Speaker[] chosen)
+    {
+        Bridge.timeBeginPeriod(1);
+        Audio.resources = new List<object>();
+        try
+        {
+            Bridge b = new Bridge(chosen);
+            double last = Stream48.Now(), start = last;
+            long previous = 0;
+            while (!cancel)
+            {
+                b.Pump();
+                double t = Stream48.Now();
+                if (t - last > 24000)
+                {
+                    if (b.src.head == previous)
+                        throw new Exception("The virtual cable stopped.");
+                    previous = b.src.head;
+                    if (t - start >= 48000)
+                        ready = true;
+                    last = t;
+                }
+
+                Thread.Sleep(3);
+            }
+        }
+        catch (Exception e)
+        {
+            failure = e.Message;
+        }
+        finally
+        {
+            Audio.ReleaseStreams();
+            Bridge.timeEndPeriod(1);
+        }
+    }
+
+    static void Start()
+    {
+        if (Busy)
+            return;
+        Scan();
+        var chosen = speakers.Where(s => s.Pick).ToArray();
+        if (chosen.Length < 2 || !Speaker.CablePresent)
+        {
+            Open();
+            return;
+        }
+
+        cancel = false;
+        ready = false;
+        failure = null;
+        launched = DateTime.UtcNow;
+        thread = new Thread(new ThreadStart(delegate
+        {
+            Play(chosen);
+        }));
+        thread.IsBackground = true;
+        thread.Priority = ThreadPriority.AboveNormal;
+        thread.Start();
+        Update();
+    }
+
+    static void Stop()
+    {
+        cancel = true;
+        Restore();
+        if (thread != null)
+        {
+            thread.Join(2000);
+            if (thread.IsAlive)
+            {
+                Warn("Waiting for Windows to release an audio device.");
+                return;
+            }
+        }
+
+        thread = null;
+        Update();
+    }
+
+    static void Tick()
+    {
+        try
+        {
+            for (int i = 0; i < signals.Length; i++)
+                if (signals[i].WaitOne(0))
+                {
+                    Command(i);
+                    if (closing)
+                        return;
+                }
+
+            if (!Busy)
+                return;
+            if (failure != null)
+                throw new Exception(failure);
+            if (cancel)
+            {
+                if (!thread.IsAlive)
+                    Stop();
+                return;
+            }
+
+            if (!routed && ready)
+            {
+                Route();
+                Update();
+            }
+
+            if (!routed && (DateTime.UtcNow - launched).TotalSeconds > 10)
+                throw new Exception("Audio devices took too long to start.");
+            if (routed && DateTime.UtcNow > check)
+            {
+                check = DateTime.UtcNow.AddMilliseconds(600);
+                if (Audio.Default(0) != Audio.Cable)
+                {
+                    Stop();
+                    Warn("Playback stopped because the Windows output changed.");
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Stop();
+            Warn("Playback stopped. " + e.Message);
+            Open();
+        }
+    }
+
+    static void Command(int i)
+    {
+        if (i == 0)
+            Open();
+        else if (i == 1)
+            Start();
+        else if (i == 2)
+            Stop();
+        else
+        {
+            closing = true;
+            Stop();
+            app.Shutdown();
+        }
+    }
+
+    static void Tray()
+    {
+        icon = new Forms.NotifyIcon();
+        icon.Icon = Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+        var menu = new Forms.ContextMenuStrip();
+        menu.Items.Add("Open Dual Speakers", null, delegate
+        {
+            Open();
+        });
+        toggle = menu.Items.Add("Turn on", null, delegate
+        {
+            if (Busy)
+                Stop();
+            else
+                Start();
+        });
+        menu.Items.Add("Choose speakers…", null, delegate
+        {
+            Open();
+            if (!Busy)
+                Scan();
+        });
+        menu.Items.Add("Adjust timing…", null, delegate
+        {
+            Open();
+            Get<Expander>("Timing").IsExpanded = true;
+        });
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("Exit", null, delegate
+        {
+            Command(3);
+        });
+        icon.ContextMenuStrip = menu;
+        icon.MouseClick += delegate (object o, Forms.MouseEventArgs e)
+        {
+            if (e.Button == Forms.MouseButtons.Left)
+                Open();
+        };
+        icon.Visible = true;
+    }
+
+    static void Tasks()
+    {
+        try
+        {
+            var list = new JumpList();
+            string path = Assembly.GetExecutingAssembly().Location;
+            foreach (int i in new[]
+            {
+                1,
+                2,
+                0
+            }
+
+            )
+            {
+                list.JumpItems.Add(new JumpTask { Title = i == 1 ? "Turn on" : i == 2 ? "Turn off" : "Open Dual Speakers", Arguments = "/" + commands[i], ApplicationPath = path, IconResourcePath = path, IconResourceIndex = 0 });
+            }
+
+            JumpList.SetJumpList(app, list);
+            list.Apply();
+        }
+        catch
+        { /* Windows may disable taskbar jump lists. The tray remains available. */
+        }
+    }
+
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        int cmd = args.Length == 0 ? 0 : Array.IndexOf(commands, args[0].TrimStart('/', '-').ToLowerInvariant());
+        if (cmd < 0)
+            cmd = 0;
+        bool owner;
+        using (var instance = new Mutex(true, key + "Owner", out owner))
+        {
+            if (!owner)
+            {
+                for (int retry = 0; retry < 20; retry++)
+                    try
+                    {
+                        using (var signal = EventWaitHandle.OpenExisting(key + commands[cmd]))
+                            signal.Set();
+                        return;
+                    }
+                    catch (WaitHandleCannotBeOpenedException)
+                    {
+                        Thread.Sleep(50);
+                    }
+
+                return;
+            }
+
+            if (cmd >= 2)
+                return;
+            for (int i = 0; i < 4; i++)
+                signals[i] = new EventWaitHandle(false, EventResetMode.AutoReset, key + commands[i]);
+            app = new Application();
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            try
+            {
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Panel.xaml"))
+                    window = (Window)XamlReader.Load(s);
+                app.MainWindow = window;
+                window.MaxHeight = SystemParameters.WorkArea.Height - 10;
+                Forms.Application.EnableVisualStyles();
+                Tray();
+                Scan();
+                Btn("Power").Click += delegate
+                {
+                    if (Busy)
+                        Stop();
+                    else
+                        Start();
+                };
+                Btn("Refresh").Click += delegate
+                {
+                    Scan();
+                };
+                Btn("Reset").Click += delegate
+                {
+                    foreach (var s in speakers)
+                        s.Delay = s.DefaultDelay;
+                    Save();
+                    BuildTiming();
+                };
+                Btn("HideButton").Click += delegate
+                {
+                    window.Hide();
+                };
+                Btn("QuitButton").Click += delegate
+                {
+                    Command(3);
+                };
+                window.Closing += delegate (object sender, CancelEventArgs e)
+                {
+                    if (!closing)
+                    {
+                        e.Cancel = true;
+                        window.Hide();
+                    }
+                };
+                app.SessionEnding += delegate
+                {
+                    closing = true;
+                    cancel = true;
+                    Restore();
+                };
+                timer = new DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMilliseconds(150)
+                };
+                timer.Tick += delegate
+                {
+                    Tick();
+                };
+                timer.Start();
+                if (cmd == 0)
+                    Open();
+                else
+                    Start();
+                Tasks();
+                app.Run();
+            }
+            catch (Exception e)
+            {
+                Restore();
+                MessageBox.Show(e.GetBaseException().Message, "Dual Speakers");
+            }
+            finally
+            {
+                cancel = true;
+                Restore();
+                if (icon != null)
+                {
+                    icon.Visible = false;
+                    icon.Dispose();
+                }
+
+                foreach (var h in signals)
+                    h.Dispose();
+            }
+        }
+    }
+}

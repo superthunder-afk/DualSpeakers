@@ -1,0 +1,60 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Dual Speakers" Width="474" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen" Background="#F6F8FA" Foreground="#142B37" FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+<Window.Resources>
+ <Style TargetType="Button">
+  <Setter Property="Background" Value="#E7EEF2"/><Setter Property="Foreground" Value="#193945"/>
+  <Setter Property="Padding" Value="12,6"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+   <Border Name="Box" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="7" BorderThickness="1" BorderBrush="Transparent">
+    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+   </Border>
+   <ControlTemplate.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Opacity" Value=".78"/><Setter TargetName="Box" Property="BorderBrush" Value="#7798A2"/></Trigger>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#31A4E5"/></Trigger>
+    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Box" Property="Opacity" Value=".6"/></Trigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Box" Property="Opacity" Value=".45"/></Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+</Window.Resources>
+<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+<StackPanel Margin="22,20,22,16">
+ <Border CornerRadius="14" Background="#102F3C" Padding="18,17">
+  <DockPanel LastChildFill="True">
+   <Button Name="Power" DockPanel.Dock="Right" MinWidth="103" Height="44" FontSize="15" Foreground="#092F31" Background="#66E9C0" Content="Start"/>
+   <StackPanel VerticalAlignment="Center">
+    <StackPanel Orientation="Horizontal">
+     <Ellipse Name="Led" Width="10" Height="10" Fill="#B6CCD4" Margin="0,2,9,0"/>
+     <TextBlock Name="Status" FontSize="21" Foreground="White" FontWeight="SemiBold" Text="Playback off"/>
+    </StackPanel>
+    <TextBlock Name="Summary" Foreground="#C2D5DC" FontSize="13" Margin="0,4,0,0"/>
+   </StackPanel>
+  </DockPanel>
+ </Border>
+ <DockPanel Margin="0,18,0,10">
+  <Button Name="Refresh" DockPanel.Dock="Right" Content="Refresh" FontSize="13" Padding="11,4" ToolTip="Find connected audio devices"/>
+  <TextBlock Text="Speakers" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+ </DockPanel>
+ <Border CornerRadius="12" BorderBrush="#DCE4E8" BorderThickness="1" Background="White" Padding="12,2">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="275" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+   <StackPanel Name="Rows"/>
+  </ScrollViewer>
+ </Border>
+ <TextBlock Name="Hint" TextWrapping="Wrap" FontSize="13" Margin="2,9,0,0" Foreground="#536873"/>
+ <TextBlock Name="Warning" TextWrapping="Wrap" FontSize="13" Foreground="#AC321E" Margin="2,8,0,0" Visibility="Collapsed"/>
+ <Expander Name="Timing" Margin="0,15,0,0" Header="Adjust speaker timing" FontWeight="SemiBold">
+  <StackPanel Margin="2,9,2,0" TextElement.FontWeight="Normal">
+   <TextBlock FontSize="13" Foreground="#536873" Text="Add delay to the speaker you hear first."/>
+   <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="148" Focusable="False">
+     <StackPanel Name="Delays" Margin="0,6,0,0"/>
+   </ScrollViewer>
+   <Button Name="Reset" HorizontalAlignment="Left" Content="Reset delays" FontSize="12" Padding="9,4" Margin="0,6,0,0"/>
+  </StackPanel>
+ </Expander>
+ <Border Height="1" Background="#DCE4E8" Margin="0,17,0,12"/>
+ <DockPanel>
+  <Button Name="HideButton" DockPanel.Dock="Right" Content="Hide to tray" Padding="10,5" FontSize="13"/>
+  <Button Name="QuitButton" HorizontalAlignment="Left" Padding="3,5" Background="Transparent" Foreground="#526671" Content="Exit app" FontSize="13"/>
+ </DockPanel>
+</StackPanel>
+</ScrollViewer>
+</Window>

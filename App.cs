@@ -19,7 +19,7 @@ using Color = System.Windows.Media.Color;
 
 [assembly: AssemblyTitle("Dual Speakers")]
 [assembly: AssemblyProduct("Dual Speakers")]
-[assembly: AssemblyVersion("3.0.0.0")]
+[assembly: AssemblyVersion("3.1.0.0")]
 class PanelApp
 {
     const string key = @"Local\DualSpeakers_Public_";
@@ -160,8 +160,8 @@ class PanelApp
         BuildTiming();
     }
 
-    // Only checked speakers can act as the main output. With no preference,
-    // follow the Windows default if it is among the checked devices.
+    // Give the slower endpoint the original stream. Mirrors can then use
+    // shorter engine periods to catch up, without changing a saved selection.
     static void BuildSources()
     {
         var combo = Get<ComboBox>("Source");
@@ -176,7 +176,9 @@ class PanelApp
             combo.Items.Add(new ComboBoxItem { Content = "VB-CABLE  ·  Delay all outputs", Tag = Audio.Cable });
         string preferred = Speaker.Preferred;
         if (preferred == null || !combo.Items.Cast<ComboBoxItem>().Any(o => (string)o.Tag == preferred))
-            preferred = selected.Any(s => s.Id == current) ? current : selected.Select(s => s.Id).FirstOrDefault();
+            preferred = selected.OrderByDescending(s => s.Period)
+                                .ThenByDescending(s => s.Id == current)
+                                .Select(s => s.Id).FirstOrDefault();
         combo.SelectedItem = combo.Items.Cast<ComboBoxItem>().FirstOrDefault(o => (string)o.Tag == preferred);
         sourceId = preferred;
         fillingSources = false;
@@ -189,20 +191,21 @@ class PanelApp
         foreach (var item in speakers.Where(v => v.Pick && v.Id != sourceId))
         {
             Speaker s = item;
+            int minimum = sourceId != Audio.Cable && s.Period < 480 ? -8 : 0;
             var row = new DockPanel
             {
                 Margin = new Thickness(0, 3, 0, 3)
             };
             var val = new TextBox
             {
-                Text = (s.Delay / 100.0).ToString("0.##"),
+                Text = Math.Max(minimum, s.Delay / 100.0).ToString("0.##"),
                 Width = 65,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 BorderBrush = Ink("CBD8DF"),
                 Padding = new Thickness(2),
                 MaxLength = 7,
-                ToolTip = "Delay in milliseconds, 0 to 500"
+                ToolTip = "Timing in milliseconds, " + minimum + " to 500"
             };
             System.Windows.Automation.AutomationProperties.SetName(val, s.Label + " delay in milliseconds");
             Action<int> adjust = delegate (int delta)
@@ -210,7 +213,7 @@ class PanelApp
                 double input;
                 if (!Double.TryParse(val.Text, out input) || double.IsNaN(input))
                     input = s.Delay / 100.0;
-                s.Delay = (int)Math.Round(Math.Max(0, Math.Min(500, input + delta)) * 100);
+                s.Delay = (int)Math.Round(Math.Max(minimum, Math.Min(500, input + delta)) * 100);
                 val.Text = (s.Delay / 100.0).ToString("0.##");
                 Save();
             };
@@ -292,9 +295,17 @@ class PanelApp
             Busy ? "Stop playback to change speakers." :
             sourceId == Audio.Cable ? "All selected speakers share the virtual cable." :
             "Other speakers mirror the main speaker. A small delay is possible.";
-        Text("TimingHint").Text = sourceId != null && sourceId == Audio.Cable
-            ? "Add delay to the speaker you hear first."
-            : "Only mirrored speakers can be delayed. Try swapping the main speaker if you hear an echo.";
+        bool fast = speakers.Any(s => s.Pick && s.Id != sourceId && s.Period < 480);
+        if (sourceId != null && sourceId != Audio.Cable && count >= 2)
+        {
+            if (fast && !Busy)
+                Text("Hint").Text = "Low-latency mirroring available. Use Adjust speaker timing to fine-tune sync.";
+            if (!fast && !Busy && speakers.Any(s => s.Id == sourceId && s.Period < 480))
+                Text("Hint").Text = "Try another main output so this speaker can use low-latency mirroring.";
+        }
+        Text("TimingHint").Text = sourceId != Audio.Cable && fast
+            ? "Use a negative value to play a copy earlier when the driver allows. Positive values add delay."
+            : "Add delay to the speaker you hear first.";
         icon.Text = "Dual Speakers  |  " + state + "  |  " + count + " selected";
         toggle.Text = Busy ? "Turn off" : "Turn on";
         toggle.Enabled = Busy || can;
@@ -355,6 +366,7 @@ class PanelApp
             Bridge b = new Bridge(chosen, sourceId);
             double last = Stream48.Now(), start = last;
             long previous = 0;
+            using (var pacer = b.Fast ? new AudioPacer() : null)
             while (!cancel)
             {
                 b.Pump();
@@ -369,7 +381,8 @@ class PanelApp
                     last = t;
                 }
 
-                Thread.Sleep(b.Direct ? 1 : 3);
+                if (pacer != null) pacer.Wait();
+                else Thread.Sleep(b.Direct ? 1 : 3);
             }
         }
         catch (Exception e)

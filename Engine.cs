@@ -7,9 +7,9 @@ using System.Linq;
 // All positions below use 48 kHz stereo frames. No audio is written to disk.
 class Stream48 : Audio
 {
-    public Stream48(string id, bool loop) : base(id)
+    public Stream48(string id, bool loop, bool fast = false) : base(id)
     {
-        Open(loop);
+        Open(loop, fast);
     }
 
     public static double Now()
@@ -155,10 +155,12 @@ class OutputMix : Stream48
     public int resets, stalls;
     public double mirrorDelay = 12;
     double lastPacket;
-    public OutputMix(string id, bool mirror) : base(id, false)
+    int shortfalls;
+    public OutputMix(string id, bool mirror) : base(id, false, mirror)
     {
         direct = mirror;
-        queue = direct ? 960 : 1920;
+        queue = direct ? Math.Min(2 * period, size) : 1920;
+        if (period < 480) mirrorDelay = 0;
         render = Service<Render>();
         timing = new Stream48(id, true);
         packets = timing.Service<Capture>();
@@ -177,10 +179,11 @@ class OutputMix : Stream48
 
     public void Update(InputMix src, double extraMs, float gain)
     {
+        if (!direct || period >= 480) extraMs = Math.Max(0, extraMs);
         int pad;
         client.Pad(out pad);
         int n = queue - pad;
-        if (n < 240)
+        if (n < (direct ? period : 240))
             return;
         // Use the timestamps of mixed output packets. Never copy the output data.
         int frames;
@@ -203,7 +206,7 @@ class OutputMix : Stream48
         client.Pad(out check);
         if (check != pad)
             return;
-        if (pad == 0 && (!direct || Math.Abs(end - written - origin) > 360))
+        if (pad == 0 && (!direct || Math.Abs(end - written - origin) > period * .75))
         {
             stalls++;
             locked = false;
@@ -212,7 +215,7 @@ class OutputMix : Stream48
         if (end != 0)
         {
             double measured = end + pad - written;
-            if (!locked || Math.Abs(measured - origin) > 720)
+            if (!locked || Math.Abs(measured - origin) > period * 1.5)
                 origin = measured;
             else if (Math.Abs(measured - origin) < 240)
                 origin += (measured - origin) * .08;
@@ -225,12 +228,19 @@ class OutputMix : Stream48
         // Budget one complete period beyond the most recent source packet.
         if (direct && src.head > 2400 && end > lastPacket)
         {
-            double requiredMs = (end - src.epoch - src.head) / 48 + 12;
+            double requiredMs = (end - src.epoch - src.head) / 48 + period / 48.0 + (period < 480 ? 0.25 : 2);
+            requiredMs -= Math.Min(0, extraMs);
             if (requiredMs > mirrorDelay && requiredMs < 120)
             {
-                mirrorDelay = Math.Ceiling(requiredMs);
-                locked = false;
+                // Ignore isolated scheduler spikes on short-period devices.
+                if (period >= 480 || ++shortfalls >= 3)
+                {
+                    mirrorDelay = Math.Ceiling(requiredMs);
+                    locked = false;
+                    shortfalls = 0;
+                }
             }
+            else if (shortfalls > 0) shortfalls--;
             lastPacket = end;
         }
         double target = origin + written - src.epoch - ((direct ? mirrorDelay : 75) + extraMs) * 48;
@@ -254,8 +264,8 @@ class OutputMix : Stream48
         {
             // Postpone submitting frames that have not arrived on loopback yet.
             int available = (int)Math.Floor((src.head - 2 - read) / step);
-            if (available < 480) return;
-            n = Math.Min(available / 480 * 480, n);
+            if (available < period) return;
+            n = Math.Min(available / period * period, n);
         }
         for (int k = 0; k < n; k++, read += step)
         {
@@ -279,6 +289,43 @@ class OutputMix : Stream48
     }
 }
 
+// Keep the render worker responsive even when the control window is hidden.
+sealed class AudioPacer : IDisposable
+{
+    [DllImport("avrt.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr AvSetMmThreadCharacteristics(string task, ref uint index);
+    [DllImport("avrt.dll")]
+    static extern bool AvRevertMmThreadCharacteristics(IntPtr handle);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateWaitableTimerEx(IntPtr attr, string name, uint flags, uint access);
+    [DllImport("kernel32.dll")]
+    static extern bool SetWaitableTimer(IntPtr handle, ref long due, int periodMs, IntPtr cb, IntPtr data, bool resume);
+    [DllImport("kernel32.dll")]
+    static extern uint WaitForSingleObject(IntPtr h, uint timeout);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr h);
+    IntPtr timer, mm;
+    public AudioPacer()
+    {
+        uint index = 0;
+        mm = AvSetMmThreadCharacteristics("Pro Audio", ref index);
+        timer = CreateWaitableTimerEx(IntPtr.Zero, null, 2, 0x100002);
+    }
+    public void Wait()
+    {
+        long due = -7500;
+        if (timer == IntPtr.Zero || !SetWaitableTimer(timer, ref due, 0, IntPtr.Zero, IntPtr.Zero, false))
+            Thread.Sleep(1);
+        else
+            WaitForSingleObject(timer, 5);
+    }
+    public void Dispose()
+    {
+        if (timer != IntPtr.Zero) CloseHandle(timer);
+        if (mm != IntPtr.Zero) AvRevertMmThreadCharacteristics(mm);
+    }
+}
+
 class Bridge
 {
     [DllImport("winmm.dll")]
@@ -294,6 +341,7 @@ class Bridge
     double tick;
     float gain = 1;
     public readonly bool Direct;
+    public readonly bool Fast;
     public Bridge(Speaker[] chosen, string sourceId)
     {
         if (chosen.Select(s => s.Id).Distinct().Count() < 2 || sourceId == null)
@@ -323,6 +371,7 @@ class Bridge
             }
         }
 
+        Fast = outputs.Any(o => o.period < 480);
         Fill();
         src.Update();
         foreach (var o in outputs)

@@ -34,6 +34,7 @@ class Speaker
     static extern int PropVariantClear(ref Value v);
     public string Id, Label, Detail;
     public bool Pick;
+    public int Period = 480;
     public volatile int Delay;
     public int DefaultDelay
     {
@@ -121,6 +122,7 @@ class Speaker
             Speaker s = new Speaker
             {
                 Id = id,
+                Period = Audio.PreferredPeriod(id),
                 Label = sep > 0 ? name.Substring(0, sep) : name,
                 Detail = sep > 0 ? name.Substring(sep + 2).TrimEnd(')') : "Windows audio output"
             };
@@ -132,7 +134,7 @@ class Speaker
                 s.Pick = vals[1] == "1";
                 int delay;
                 if (int.TryParse(vals[2], out delay))
-                    s.Delay = Math.Max(0, Math.Min(50000, delay));
+                    s.Delay = Math.Max(-800, Math.Min(50000, delay));
             }
 
             result.Add(s);

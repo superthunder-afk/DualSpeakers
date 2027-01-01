@@ -10,7 +10,7 @@ Use 64-bit Windows with .NET Framework 4.8 and two or more enabled playback devi
 
 1. Download and open `DualSpeakers.exe`. The EXE is unsigned. You can also build it from source below.
 2. Check two or more speakers. Click **Refresh** if you just connected a device.
-3. Leave **Main output** on the suggested speaker or choose another checked device.
+3. Leave **Main output** on the suggested speaker or choose another checked device. By default, the app favors a main output with a longer processing period so faster devices can mirror it. A saved choice takes priority.
 4. Click **Start** and play audio. If your player is pinned to a specific output, switch it to **Default**.
 5. Click **Stop** to stop mirroring and restore the previous output. Normal Windows playback continues.
 
@@ -18,13 +18,14 @@ Closing the window hides the app in the system tray. Right-click the tray icon t
 
 ## If you hear an echo
 
-Windows plays audio directly through the main speaker. The app copies that audio to the other speakers using Windows WASAPI loopback. Each mirror needs a short buffer. The app follows device clocks to reduce drift, but the main speaker can still play first. Bluetooth and hardware processing can add further delay.
+Windows plays audio directly through the main speaker. Dual Speakers copies the mix to other speakers using Windows WASAPI loopback. Version 3.1 requests a shorter shared audio period on compatible mirrored outputs and tracks their clocks to reduce drift. If the driver or another application prevents this, playback falls back to standard buffering.
 
-- If the main speaker plays first, click **Stop**, swap **Main output**, and start again. Direct mode cannot delay the main speaker.
-- If a mirrored speaker plays first, open **Adjust speaker timing** and add delay to that speaker. Use the 1 ms buttons or type a value from 0 to 500 ms.
+- If the main speaker plays first, open **Adjust speaker timing**. On low-latency mirrors, try a small negative adjustment in 1 ms steps. You can type fractional values down to −8 ms. This uses available buffer time and cannot play audio before Windows supplies it. A standard-buffer fallback ignores negative values.
+- If the mirror plays first, add delay to it. You can enter up to 500 ms. **Reset delays** clears all adjustments.
+- If the controls cannot bring the devices into sync, click **Stop**, swap **Main output**, and start again. Direct mode cannot delay the main speaker.
 - If you already use [VB-CABLE](https://vb-audio.com/Cable/), the optional **VB-CABLE** entry under **Main output** lets you delay every speaker independently. This adds buffering. The option appears when the standard CABLE Input device is enabled under its original name.
 
-The app sends stereo audio. For best results, use stereo devices at 48 kHz. Exclusive-mode playback or protected streams may not be available to loopback. If a device disconnects, stop playback, click **Refresh**, and select the available devices again.
+Use stereo devices at 48 kHz for the low-latency path. Matching digital timing cannot guarantee acoustic sync. Bluetooth, speaker processing and listening distance all affect the sound you hear. Exclusive-mode playback or protected streams may not be available to loopback. If a device disconnects, stop playback, click **Refresh**, and select the available devices again.
 
 ## What changes on your PC
 

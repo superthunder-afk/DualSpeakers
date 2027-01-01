@@ -49,6 +49,18 @@ interface Client
     void Service(ref Guid g, [MarshalAs(UnmanagedType.IUnknown)] out object o);
 }
 
+// IAudioClient3 extends IAudioClient (12 slots) and IAudioClient2 (3 slots).
+[ComImport, Guid("7ED4EE07-8E67-4CD4-8C1A-2B7A5987AD42"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface Client3
+{
+    void A(); void B(); void C(); void D(); void E(); void F();
+    void G(); void H(); void I(); void J(); void K(); void L();
+    void M(); void N(); void O();
+    void Periods(IntPtr format, out int normal, out int step, out int minimum, out int maximum);
+    void Current(out IntPtr format, out int frames);
+    void Init(uint flags, int frames, IntPtr format, IntPtr session);
+}
+
 [ComImport, Guid("c8adbd64-e71e-48a0-a4de-185c395cd317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface Capture
 {
@@ -186,6 +198,7 @@ class Audio
 
     public Client client;
     public int rate, ch, bits, tag, size;
+    public int period = 480;
     public IntPtr fmt;
     public Device device;
     public Audio(string id)
@@ -203,10 +216,58 @@ class Audio
             tag = Marshal.ReadInt32(fmt, 24);
     }
 
-    public void Open(bool loop)
+    public int SmallestPeriod()
+    {
+        if (rate != 48000 || ch != 2 || bits != 32 || tag != 3)
+            return 480;
+        try
+        {
+            int normal, step, minimum, maximum;
+            ((Client3)client).Periods(fmt, out normal, out step, out minimum, out maximum);
+            if (minimum > 0 && step > 0 && minimum < normal)
+                return Math.Min(normal, ((Math.Max(minimum, 128) + step - 1) / step) * step);
+        }
+        catch (InvalidCastException) { }
+        catch (COMException) { }
+        return 480;
+    }
+
+    public static int PreferredPeriod(string id)
     {
         try
         {
+            Audio a = new Audio(id);
+            try { return a.SmallestPeriod(); }
+            finally { Marshal.FreeCoTaskMem(a.fmt); Marshal.ReleaseComObject(a.client); }
+        }
+        catch (COMException) { return 480; }
+    }
+
+    public void Open(bool loop, bool fast = false)
+    {
+        try
+        {
+            if (fast && !loop)
+            {
+                int requested = SmallestPeriod();
+                if (requested < 480)
+                {
+                    try
+                    {
+                        ((Client3)client).Init(0, requested, fmt, IntPtr.Zero);
+                        period = requested;
+                        client.Size(out size);
+                        return;
+                    }
+                    catch (COMException)
+                    {
+                        // An existing audio session can lock the engine period.
+                        client = Activate<Client>(device);
+                        if (resources != null) resources.Add(client);
+                        period = 480;
+                    }
+                }
+            }
             uint flags = loop ? 0x20000u : 0u;
             if (!loop && (ch != 2 || rate != 48000 || bits != 32 || tag != 3))
             {
